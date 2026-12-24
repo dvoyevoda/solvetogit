@@ -9,6 +9,8 @@ import { problemStatus, rememberProblemResult } from './problem-status.js';
 const alarmName = 'leetrelay-sync';
 const maxPending = 20;
 const maxRecent = 200;
+const maxConflictRetries = 2;
+const legacyBranchRejection = 'GitHub rejected the commit. Check whether the default branch allows direct writes.';
 const storageReady = chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
 let action = Promise.resolve();
 
@@ -21,6 +23,13 @@ function serial(operation) {
 async function readState() {
   await storageReady;
   const { relay } = await chrome.storage.local.get('relay');
+  // v0.3.1 saved even stale branch reads as permanent failures. Recheck just this
+  // legacy error once. A fresh rejection uses a different, status-specific message.
+  if (relay?.connection?.mode === 'token' && relay.pending.length &&
+      relay.error?.nextAt === null && relay.error.message === legacyBranchRejection) {
+    relay.error = null;
+    relay.pending[0].attempts = 0;
+  }
   return relay ?? { connection: null, pending: [], recent: [], last: null, error: null };
 }
 
@@ -56,11 +65,16 @@ async function popupContext(tabId) {
 async function publicState(state, tabId) {
   const context = await popupContext(tabId);
   const { connection, pending } = state;
+  const first = pending[0]?.submission;
   return {
     ...context,
     ...problemStatus(state, context.slug),
     repository: connection?.repository ?? null,
     totalPending: pending.length,
+    queueIssue: first && state.error ? {
+      id: first.id, slug: first.slug, title: submissionTitle(first),
+      message: state.error.message, nextAt: state.error.nextAt,
+    } : null,
     includeProblemText: problemTextEnabled(state),
     saveAtRoot: state.saveAtRoot === true,
   };
@@ -170,13 +184,17 @@ async function flush(force = false) {
     feedback = { status: result.outcome, title, url: result.readmeUrl ?? result.url };
   } catch (error) {
     item.attempts += 1;
-    const retry = error instanceof SyncError ? error.retry : true;
-    const delay = Math.min(2 ** Math.min(item.attempts - 1, 6) * 60000, 30 * 60000);
+    // Persist the conflict count across worker restarts, independently of offline retries.
+    const conflict = error instanceof SyncError && error.branchConflict;
+    if (conflict) item.conflicts = (item.conflicts ?? 0) + 1;
+    const retry = conflict ? item.conflicts <= maxConflictRetries : !(error instanceof SyncError) || error.retry;
+    const attempt = conflict ? item.conflicts : item.attempts;
+    const delay = Math.min(2 ** Math.min(attempt - 1, 6) * 60000, 30 * 60000);
     state.error = {
       message: error instanceof SyncError ? error.message : 'Sync was interrupted. SolveToGit will retry.',
       nextAt: retry ? Date.now() + Math.max(delay, error.retryAfter || 0) : null,
     };
-    if (item.attempts === 1 || force) {
+    if (item.attempts === 1 || force || !retry) {
       feedback = { status: retry ? 'delayed' : 'blocked', title, message: state.error.message };
     }
   }
@@ -187,7 +205,22 @@ async function flush(force = false) {
 }
 
 function scheduleFlush() {
-  void serial(() => flush()).catch(() => {});
+  return serial(() => flush()).catch(() => {});
+}
+
+async function skipBlockedSubmission(id) {
+  const state = await readState();
+  const blocked = state.pending[0]?.submission;
+  if (state.error?.nextAt !== null || !blocked || blocked.id !== id) {
+    throw new SyncError('The blocked submission changed. Check the queue and try again.');
+  }
+
+  state.pending.shift();
+  state.recent = [...state.recent, blocked.id].slice(-maxRecent);
+  state.error = null;
+  await saveState(state);
+  if (state.pending.length) scheduleFlush();
+  return state;
 }
 
 async function disconnect() {
@@ -256,6 +289,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
       case 'relay.setProblemText': operation = serial(() => setProblemText(message.enabled)); break;
       case 'relay.setSaveAtRoot': operation = serial(() => setSaveAtRoot(message.enabled)); break;
       case 'relay.retry': operation = serial(() => flush(true)); break;
+      case 'relay.skipBlockedSubmission': operation = serial(() => skipBlockedSubmission(message.id)); break;
       default: return;
     }
     operation = operation.then(state => {
@@ -271,11 +305,14 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   return true;
 });
 
-chrome.alarms.onAlarm.addListener(alarm => { if (alarm.name === alarmName) scheduleFlush(); });
+chrome.alarms.onAlarm.addListener(alarm => {
+  if (alarm.name === alarmName) return scheduleFlush();
+});
 function restoreStatus() {
   void ensureAlarm().catch(() => {});
   void chrome.action.setBadgeText({ text: '' }).catch(() => {});
   void readState().then(refreshProblemBadges).catch(() => {});
+  return scheduleFlush();
 }
 
 chrome.runtime.onInstalled.addListener(restoreStatus);

@@ -249,6 +249,7 @@ test('Worker scopes the atomic solution and README writes to the repository ID',
     assert.ok(path.startsWith(prefix));
     const resource = path.slice(prefix.length);
     if (resource === '/ref/heads/main') {
+      assert.equal(options.cache, 'no-store');
       return apiResponse({ ref: 'refs/heads/main', object: { type: 'commit', sha: head } });
     }
     if (resource === `/commits/${head}`) return apiResponse({ tree: { sha: root } });

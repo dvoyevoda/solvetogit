@@ -42,9 +42,9 @@ The popup follows the active problem. After a successful sync, the toolbar shows
 - **GitHub denies access or the token expired.** Use **Settings → Reconnect** with a fine-grained token scoped to the destination and **Contents → Read and write**. If your organization requires approval, check the token’s status on GitHub.
 - **The destination rejects commits.** Initialize an empty repository with a README. If the default branch is protected, use a destination whose default branch allows direct commits.
 - **SolveToGit doesn't detect LeetCode.** Refresh the `leetcode.com` problem tab after installing or updating. Use **Submit** and wait for **Accepted**.
-- **A sync is waiting.** Fix the error shown in the popup and use **Retry now**. You can retry other queued syncs from Settings.
+- **A sync is waiting.** Open the popup on any tab to see which problem is holding up the queue and when it will retry. If the queue is blocked, address the error and click **Retry now**. To continue without that solution, choose **Skip blocked submission** and confirm. This removes only that item from this browser’s queue. Your GitHub files and LeetCode submission stay intact. Resubmit on LeetCode to sync it later.
 
-Include the extension version, popup error, and steps to reproduce when opening an issue. Remove tokens, private repository details, and solution code before posting. [Report a bug or share feedback](https://github.com/dvoyevoda/solvetogit/issues/new)
+Find the installed version at the bottom of **Settings**. Include it with the popup error and steps to reproduce when opening an issue. Remove tokens, private repository details, and solution code before posting. [Report a bug or share feedback](https://github.com/dvoyevoda/solvetogit/issues/new)
 
 ## Development
 

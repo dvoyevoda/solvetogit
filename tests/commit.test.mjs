@@ -43,8 +43,8 @@ function snapshot({ currentHead = head, rootTree = root, readme, code, codeMode 
 
 function readOnly(objects) {
   return (path, options) => {
-    assert.equal(options, undefined);
     const resource = path.replace(/^\/repos\/owner\/repo\/git/, '');
+    assert.deepEqual(options, resource === '/ref/heads/main' ? { cache: 'no-store' } : undefined);
     assert.ok(objects[resource], `unexpected request ${resource}`);
     return objectResponse(objects[resource]);
   };
@@ -61,7 +61,7 @@ test('new problems use solutions by default and the root when explicitly selecte
   for (const [saveAtRoot, folder] of [[undefined, 'solutions/1-two-sum'], [true, '1-two-sum']]) {
     const paths = [];
     const request = (path, options) => {
-      if (!options) return readOnly(responses)(path, options);
+      if (!options?.method) return readOnly(responses)(path, options);
       const resource = path.replace(/^\/repos\/owner\/repo\/git/, '');
       if (resource === '/blobs') {
         return objectResponse({ sha: gitObject(Buffer.from(options.body.content, 'base64')) });
@@ -172,7 +172,7 @@ test('a numbered sync moves the untouched parts of a legacy folder in the same c
 
   function request(path, options) {
     const resource = path.replace(/^\/repos\/owner\/repo\/git/, '');
-    if (!options) return readOnly(responses)(path, options);
+    if (!options?.method) return readOnly(responses)(path, options);
     if (resource === '/blobs') {
       const content = Buffer.from(options.body.content, 'base64').toString();
       newBlobs.push(content);
@@ -234,7 +234,7 @@ test('an older numbered submission can rename a root directory without replacing
   const writes = [];
   function request(path, options) {
     const resource = path.replace(/^\/repos\/owner\/repo\/git/, '');
-    if (!options) return readOnly(responses)(path, options);
+    if (!options?.method) return readOnly(responses)(path, options);
     writes.push(resource);
     if (resource === '/trees') {
       assert.deepEqual(options.body, {
@@ -263,7 +263,7 @@ test('a destination symlink is left untouched', async () => {
   await assert.rejects(commitSubmission({ request, repository, submission }), /not a regular file|other than a regular file/);
 });
 
-test('a ref conflict rebuilds the commit from the new head and preserves its README and executable mode', async () => {
+test('a ref conflict bypasses the cached head and preserves the new README and executable mode', async () => {
   const nextHead = 'f'.repeat(40);
   const nextRoot = '0'.repeat(40);
   const notes = 'Problem: https://leetcode.com/problems/two-sum/\n\nOriginal notes';
@@ -285,7 +285,13 @@ test('a ref conflict rebuilds the commit from the new head and preserves its REA
   const parents = [];
   function request(path, options) {
     const resource = path.replace(/^\/repos\/owner\/repo\/git/, '');
-    if (!options) return readOnly(refUpdates === 0 ? old : newer)(path, options);
+    if (!options?.method) {
+      if (resource === '/ref/heads/main') {
+        const ref = refUpdates > 0 && options?.cache === 'no-store' ? newer : old;
+        return objectResponse(ref[resource]);
+      }
+      return readOnly(refUpdates === 0 ? old : newer)(path, options);
+    }
     if (resource === '/blobs') {
       const contents = Buffer.from(options.body.content, 'base64').toString();
       newBlobs.push(contents);

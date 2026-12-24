@@ -170,7 +170,7 @@ main { padding: 16px; }
   font-weight: 700;
 }
 
-#sync-description {
+#sync-description, .queue-blocker-message {
   margin-top: 3px;
   color: var(--muted);
   font-size: 12px;
@@ -234,7 +234,40 @@ main { padding: 16px; }
   font-weight: 650;
 }
 
-#retry { margin-top: 10px; }
+.sync-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 10px;
+  margin-top: 10px;
+}
+
+.queue-blocker {
+  margin-top: 10px;
+  padding: 10px 11px;
+  border: 1px solid var(--danger-background);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.queue-blocker h2 { color: var(--danger); font-size: 13px; }
+.queue-blocker[data-state="delayed"] { border-color: var(--line); }
+.queue-blocker[data-state="delayed"] h2 { color: var(--accent); }
+.queue-blocker strong { color: var(--text); }
+
+.skip-confirmation {
+  width: calc(100% - 32px);
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--text);
+  background: var(--surface);
+}
+
+.skip-confirmation::backdrop { background: #0008; }
+.skip-confirmation p { margin-top: 7px; color: var(--muted); overflow-wrap: anywhere; }
+.skip-confirmation strong { color: var(--text); }
+.skip-confirmation form { display: flex; justify-content: flex-end; margin-top: 12px; }
 
 .settings { margin-top: 8px; }
 
@@ -304,6 +337,7 @@ main { padding: 16px; }
 }
 
 .settings-footer .credit { margin: 0; }
+#version { font-variant-numeric: tabular-nums; user-select: all; }
 .help-link { font-weight: 600; }
 
 .credit a {

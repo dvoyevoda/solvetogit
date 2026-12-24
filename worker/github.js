@@ -24,9 +24,10 @@ function githubHeaders(token, body) {
   return headers;
 }
 
-async function githubRequest(path, token, method = 'GET', body) {
+async function githubRequest(path, token, { method = 'GET', body, cache } = {}) {
   return fetch(API + path, {
     method,
+    cache,
     redirect: 'error',
     signal: AbortSignal.timeout(7000),
     headers: githubHeaders(token, body),
@@ -35,7 +36,7 @@ async function githubRequest(path, token, method = 'GET', body) {
 }
 
 async function githubJSON(path, token, method, body) {
-  const response = await githubRequest(path, token, method, body);
+  const response = await githubRequest(path, token, { method, body });
   if (!response.ok) {
     if (response.status === 429 || response.headers.get('x-ratelimit-remaining') === '0') {
       throw new GitHubError('GitHub is rate limiting requests. Try again later.', 503);
@@ -179,7 +180,7 @@ function disconnected() {
 }
 
 async function revokeInstallationToken(token) {
-  await githubRequest('/installation/token', token, 'DELETE').catch(() => {});
+  await githubRequest('/installation/token', token, { method: 'DELETE' }).catch(() => {});
 }
 
 export async function checkInstallation(jwt, session) {
@@ -226,7 +227,7 @@ export async function syncFile(jwt, session, repo, submission) {
       throw disconnected();
     }
     return await commitSubmission({
-      request: (path, { method, body } = {}) => githubRequest(path, result.token, method, body),
+      request: (path, options) => githubRequest(path, result.token, options),
       repository: repo,
       submission,
     });
@@ -236,7 +237,7 @@ export async function syncFile(jwt, session, repo, submission) {
         (error.status === 403 && error.response.headers.has('Retry-After')))) {
       throw new GitHubError('GitHub is rate limiting requests. Try again later.', 429);
     }
-    throw new GitHubError(error.message, error.status);
+    throw new GitHubError(error.message, error.branchConflict ? 409 : error.status);
   } finally {
     await revokeInstallationToken(result.token);
   }

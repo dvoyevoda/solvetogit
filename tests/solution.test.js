@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { problemFolder, problemReadme, solutionFile } from '../extension/solution.js';
+import { problemFolder, problemReadme, readmeProblemSlug, solutionFile } from '../extension/solution.js';
 
 const sample = {
   id: '100', slug: 'fixture-problem', language: 'python3', acceptedAt: '2026-11-20T18:00:00Z',
@@ -22,6 +22,19 @@ test('the README presents problem facts and accepted results alongside exact cod
   assert.equal(solutionFile(sample).content, sample.code);
   assert.ok(!content.includes('Full fixture text.'));
   assert.equal(problemReadme(sample, content).content, content);
+});
+
+test('a Windows-formatted README recognizes replays and preserves surrounding notes', () => {
+  const submission = { ...sample, includeProblemText: true };
+  const withNotes = content => 'My notes\n\n' + content.replaceAll('\n', '\r\n') + '\r\nAfterword\r\n';
+  const existing = withNotes(problemReadme(submission).content);
+  assert.equal(readmeProblemSlug(existing), submission.slug);
+  assert.equal(problemReadme(submission, existing).content, existing);
+  const older = problemReadme({ ...submission, id: '99', code: 'earlier solution' }, existing);
+  assert.equal(older.superseded, true);
+  assert.equal(older.content, existing);
+  const newer = { ...submission, id: '101', code: 'new solution\n' };
+  assert.equal(problemReadme(newer, existing).content, withNotes(problemReadme(newer).content));
 });
 
 test('folder names normalize the LeetCode display number and fall back to a safe slug', () => {

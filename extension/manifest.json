@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "SolveToGit",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Sync accepted LeetCode solutions to one GitHub repository you choose.",
   "minimum_chrome_version": "120",
   "permissions": ["storage", "alarms", "identity"],

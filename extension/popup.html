@@ -62,8 +62,18 @@
           <a id="file" target="_blank" rel="noreferrer" hidden><span id="file-label">View code</span> <span aria-hidden="true">↗</span></a>
           <a id="readme" target="_blank" rel="noreferrer" hidden>View README <span aria-hidden="true">↗</span></a>
         </div>
-        <button id="retry" type="button" class="button" hidden>Retry now</button>
+        <div id="sync-actions" class="sync-actions" hidden>
+          <button id="retry" type="button" class="button">Retry now</button>
+          <button id="skip-blocked" type="button" class="text-button" hidden>Skip blocked submission</button>
+        </div>
       </div>
+
+      <section id="queue-blocker" class="queue-blocker" aria-labelledby="queue-blocker-title" hidden>
+        <div aria-live="polite">
+          <h2 id="queue-blocker-title">Sync queue blocked</h2>
+          <p class="queue-blocker-message"><strong id="blocked-problem"></strong> <span id="blocked-message"></span></p>
+        </div>
+      </section>
 
       <details id="settings" class="settings">
         <summary><span aria-hidden="true">⚙</span> Settings</summary>
@@ -84,7 +94,7 @@
             <button id="disconnect" type="button" class="text-button">Disconnect</button>
           </div>
           <div class="settings-footer">
-            <p class="credit">Made by <a href="https://github.com/dvoyevoda" target="_blank" rel="noopener noreferrer">@dvoyevoda</a></p>
+            <p class="credit"><span id="version"></span> · Made by <a href="https://github.com/dvoyevoda" target="_blank" rel="noopener noreferrer">@dvoyevoda</a></p>
             <a class="help-link" href="https://github.com/dvoyevoda/solvetogit#help-and-feedback" target="_blank" rel="noopener noreferrer">Help &amp; feedback <span aria-hidden="true">↗</span></a>
           </div>
         </div>
@@ -124,5 +134,15 @@
       </form>
     </section>
   </main>
+
+  <dialog id="skip-confirmation" class="skip-confirmation" aria-labelledby="skip-title" aria-describedby="skip-description">
+    <h2 id="skip-title">Skip blocked submission?</h2>
+    <p id="skip-description">This removes only the queued submission for <strong id="skip-problem"></strong> from SolveToGit. Your LeetCode submission and existing GitHub files are preserved.</p>
+    <p>Resubmit the solution on LeetCode if you want to sync it later.</p>
+    <form method="dialog">
+      <button type="submit" value="cancel" class="text-button" autofocus>Cancel</button>
+      <button type="submit" value="skip" class="button">Confirm skip</button>
+    </form>
+  </dialog>
 </body>
 </html>

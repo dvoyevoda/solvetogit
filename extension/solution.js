@@ -163,11 +163,16 @@ function findBlock(text, start, end) {
   let offset = 0;
   let from = -1;
   let fence = '';
-  for (const [index, line] of lines.entries()) {
+  for (const [index, rawLine] of lines.entries()) {
+    const line = rawLine.replace(/\r$/, '');
     if (from >= 0) {
       const run = /^`{3,}/.exec(line)?.[0] ?? '';
       if (!fence && line === end) {
-        return { from, to: offset + end.length, body: text.slice(from + start.length + 1, offset - 1) };
+        const inner = text.slice(from + start.length, offset);
+        return {
+          from, to: offset + end.length, crlf: inner.startsWith('\r\n'),
+          body: inner.replace(/^\r?\n|\r?\n$/g, ''),
+        };
       }
       if (run && !fence) fence = run;
       else if (run.length >= fence.length && line.trim() === run) fence = '';
@@ -175,7 +180,7 @@ function findBlock(text, start, end) {
     if (!fence && line === start && (start !== startMarker || lines[index + 1]?.startsWith('<!-- leetgit:state '))) {
       from = offset;
     }
-    offset += line.length + 1;
+    offset += rawLine.length + 1;
   }
   return null;
 }
@@ -266,7 +271,8 @@ export function problemReadme(input, existingReadme = null, folder) {
     ...(preview ? [previewStart, preview, previewEnd, ''] : []),
     endMarker,
   ].join('\n');
-  const content = block ? existing.slice(0, block.from) + body + existing.slice(block.to) :
+  const replacement = block?.crlf ? body.replace(/\r?\n/g, '\r\n') : body;
+  const content = block ? existing.slice(0, block.from) + replacement + existing.slice(block.to) :
     existing ? `${existing}${existing.endsWith('\n\n') ? '' : existing.endsWith('\n') ? '\n' : '\n\n'}---\n\n${body}\n` : `${body}\n`;
   return { path, content };
 }

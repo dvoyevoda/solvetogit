@@ -3,6 +3,7 @@ import { encodeRepository, githubTokenForm, normalizeRepositoryName } from './re
 import { submissionLanguage, submissionTitle } from './solution.js';
 
 const byId = id => document.getElementById(id);
+byId('version').textContent = `v${chrome.runtime.getManifest().version}`;
 const setup = byId('setup');
 const connected = byId('connected');
 const notice = byId('notice');
@@ -10,7 +11,12 @@ const repoInput = byId('repo-input');
 const tokenInput = byId('token-input');
 const createToken = byId('create-token');
 const noExpiration = byId('token-no-expiration');
+const activity = byId('activity');
+const syncActions = byId('sync-actions');
 const retry = byId('retry');
+const skipBlocked = byId('skip-blocked');
+const skipConfirmation = byId('skip-confirmation');
+const queueBlocker = byId('queue-blocker');
 const queueRetry = byId('queue-retry');
 const reconnect = byId('reconnect');
 const settings = byId('settings');
@@ -27,6 +33,7 @@ const shortDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'num
 let current;
 let operating = false;
 let reconnecting = false;
+let submissionToSkip;
 let revision = 0;
 const pendingDraftWrites = new Set();
 
@@ -153,6 +160,11 @@ function showLink(link, url, repositoryUrl) {
   return !link.hidden;
 }
 
+function queueMessage(error) {
+  const retryAt = Number(error.nextAt ?? error.retryAt);
+  return retryAt > Date.now() ? `${error.message} Retry scheduled for ${shortTime.format(retryAt)}.` : error.message;
+}
+
 function renderActivity({ page, slug, saved, pending, last, error }, repositoryUrl) {
   const onProblem = page === 'problem' && !!slug;
   const result = onProblem && last?.slug === slug ? last : null;
@@ -165,12 +177,11 @@ function renderActivity({ page, slug, saved, pending, last, error }, repositoryU
     title = 'LeetCode page detected';
     description = 'Open a problem to start syncing.';
   } else if (onProblem && error) {
-    state = 'error';
-    symbol = '!';
-    title = 'Sync needs attention';
-    description = error.message;
-    const retryAt = Number(error.nextAt ?? error.retryAt);
-    if (retryAt > Date.now()) description += ` Retry scheduled for ${shortTime.format(retryAt)}.`;
+    const blocked = error.nextAt === null;
+    state = blocked ? 'error' : 'pending';
+    symbol = blocked ? '!' : '';
+    title = blocked ? 'Sync needs attention' : 'Sync delayed';
+    description = queueMessage(error);
   } else if (onProblem && pending > 0) {
     state = 'pending';
     title = pending === 1 ? 'Solution queued' : `${pending} solutions queued`;
@@ -182,7 +193,7 @@ function renderActivity({ page, slug, saved, pending, last, error }, repositoryU
     description = problemTitle(result ?? { slug });
   }
 
-  byId('activity').dataset.state = state;
+  activity.dataset.state = state;
   showText(byId('status-symbol'), symbol);
   byId('sync-icon').toggleAttribute('hidden', !!symbol);
   byId('sync-status').textContent = title;
@@ -195,7 +206,25 @@ function renderActivity({ page, slug, saved, pending, last, error }, repositoryU
   const hasFile = showLink(file, result?.url, repositoryUrl);
   const hasReadme = showLink(byId('readme'), result?.readmeUrl, repositoryUrl);
   byId('activity-links').hidden = !(hasFile || hasReadme);
-  retry.hidden = !onProblem || pending < 1;
+}
+
+function renderQueue({ page, slug, pending, totalPending, queueIssue }) {
+  const onProblem = page === 'problem' && !!slug;
+  const blocked = queueIssue?.nextAt === null;
+  const showBlocker = !!queueIssue && queueIssue.slug !== slug;
+  if (showBlocker) {
+    queueBlocker.dataset.state = blocked ? 'blocked' : 'delayed';
+    byId('queue-blocker-title').textContent = blocked ? 'Sync queue blocked' : 'Sync delayed';
+    byId('blocked-problem').textContent = `${problemTitle(queueIssue)} ·`;
+    byId('blocked-message').textContent = queueMessage(queueIssue);
+  }
+  queueBlocker.hidden = !showBlocker;
+
+  const container = showBlocker ? queueBlocker : activity;
+  if (syncActions.parentElement !== container) container.append(syncActions);
+  syncActions.hidden = !queueIssue && !(onProblem && pending > 0);
+  skipBlocked.hidden = !blocked;
+  queueRetry.hidden = !!queueIssue || !!pending || !(totalPending > 0);
 }
 
 function renderSettings(state) {
@@ -205,6 +234,9 @@ function renderSettings(state) {
 
 function render(state, preserveNotice = false) {
   current = state;
+  if (skipConfirmation.open && (state.queueIssue?.nextAt !== null || state.queueIssue.id !== submissionToSkip)) {
+    skipConfirmation.close('cancel');
+  }
   const { repository } = state;
   connected.hidden = !repository;
   setup.hidden = !!repository && !reconnecting;
@@ -212,7 +244,6 @@ function render(state, preserveNotice = false) {
   byId('setup-title').textContent = reconnecting ? 'Reconnect repository' : 'Connect a repository';
   byId('setup-purpose').hidden = reconnecting;
   renderSettings(state);
-  queueRetry.hidden = !!state.pending || !(state.totalPending > 0);
   if (!preserveNotice) message('');
   if (!repository) return;
 
@@ -224,6 +255,7 @@ function render(state, preserveNotice = false) {
   visibility.textContent = repository.private ? 'Private' : 'Public';
   visibility.dataset.visibility = repository.private ? 'private' : 'public';
   renderActivity(state, link.href);
+  renderQueue(state);
 }
 
 async function command(type, data = {}) {
@@ -361,6 +393,20 @@ saveAtRoot.addEventListener('change', () => {
 for (const button of [retry, queueRetry]) {
   button.addEventListener('click', () => void run(button, () => command('relay.retry'), 'Retrying sync…'));
 }
+
+skipBlocked.addEventListener('click', () => {
+  const submission = current?.queueIssue;
+  if (operating || submission?.nextAt !== null || skipConfirmation.open) return;
+  submissionToSkip = submission.id;
+  byId('skip-problem').textContent = problemTitle(submission);
+  skipConfirmation.showModal();
+});
+
+skipConfirmation.addEventListener('submit', event => {
+  if (event.submitter?.value !== 'skip' || !skipConfirmation.open) return;
+  const id = submissionToSkip;
+  void run(skipBlocked, () => command('relay.skipBlockedSubmission', { id }), 'Skipping blocked submission…');
+});
 
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && changes.relay && !operating) void refresh().catch(() => {});

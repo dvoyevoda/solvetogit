@@ -4,9 +4,10 @@ import { encodeRepository, normalizeRepositoryName } from './repository.js';
 const api = 'https://api.github.com';
 
 export class SyncError extends Error {
-  constructor(message, { retry = false, retryAfter = 0 } = {}) {
+  constructor(message, { retry = false, retryAfter = 0, branchConflict = false } = {}) {
     super(message);
-    this.retry = retry;
+    this.retry = retry || branchConflict;
+    this.branchConflict = branchConflict;
     this.retryAfter = retryAfter;
   }
 }
@@ -35,12 +36,12 @@ export async function expectJson(response, service) {
     throw new SyncError(`${service} could not access the destination. Check the repository selection and Contents write permission.`);
   }
   if (status === 409 || status === 422) {
-    throw new SyncError(`${service} could not write the file. Check that the repository has a commit and its default branch allows direct writes.`, { retry: status === 409 });
+    throw new SyncError(`${service} could not write the file. Check that the repository has a commit and its default branch allows direct writes.`, { branchConflict: status === 409 });
   }
   throw new SyncError(`${service} returned HTTP ${status}.`, { retry: status >= 500 });
 }
 
-function githubRequest(path, token, { method = 'GET', body } = {}) {
+function githubRequest(path, token, { method = 'GET', body, cache } = {}) {
   const headers = {
     Accept: 'application/vnd.github+json',
     Authorization: `Bearer ${token}`,
@@ -50,6 +51,7 @@ function githubRequest(path, token, { method = 'GET', body } = {}) {
   return request(`${api}${path}`, {
     headers,
     method,
+    cache,
     body: body === undefined ? undefined : JSON.stringify(body),
   });
 }
@@ -65,7 +67,7 @@ export async function connectToken(name, input) {
   } catch (error) {
     throw new SyncError(error.message);
   }
-  const response = await githubRequest(`/repos/${repoName}`, token);
+  const response = await githubRequest(`/repos/${repoName}`, token, { cache: 'no-store' });
   const repo = await expectJson(response, 'GitHub');
   if (!Number.isSafeInteger(repo.id) || repo.id < 1 || !repo.default_branch ||
       typeof repo.default_branch !== 'string' || repo.archived || repo.disabled) {
@@ -83,7 +85,7 @@ export async function connectToken(name, input) {
 export async function syncToken(connection, submission) {
   const { repository, token } = connection;
   const repoPath = `/repos/${encodeRepository(repository.fullName)}`;
-  const repo = await expectJson(await githubRequest(repoPath, token), 'GitHub');
+  const repo = await expectJson(await githubRequest(repoPath, token, { cache: 'no-store' }), 'GitHub');
   if (repo.id !== repository.id || repo.private !== repository.private || repo.archived || repo.disabled ||
       typeof repo.default_branch !== 'string' || !repo.default_branch) {
     throw new SyncError('The repository identity or visibility changed. Review the destination, then reconnect.');
@@ -101,6 +103,6 @@ export async function syncToken(connection, submission) {
         (error.status === 403 && error.response.headers.has('Retry-After')))) {
       await expectJson(error.response, 'GitHub');
     }
-    throw new SyncError(error.message, { retry: error.retry || error.status >= 500 });
+    throw new SyncError(error.message, { retry: error.status >= 500, branchConflict: error.branchConflict });
   }
 }

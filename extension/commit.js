@@ -6,11 +6,11 @@ const SOLUTIONS_DIRECTORY = 'solutions';
 const encoder = new TextEncoder();
 
 export class GitCommitError extends Error {
-  constructor(message, { response, status = response?.status ?? 502, retry = false } = {}) {
+  constructor(message, { response, status = response?.status ?? 502, branchConflict = false } = {}) {
     super(message);
     this.response = response;
     this.status = status;
-    this.retry = retry;
+    this.branchConflict = branchConflict;
   }
 }
 
@@ -48,7 +48,8 @@ function requireOK(response, message) {
 }
 
 async function readHead(api, ref, branch) {
-  const response = await api(`/ref/${ref}`);
+  // GitHub can cache the branch reference even after a PATCH to the separate /refs URL.
+  const response = await api(`/ref/${ref}`, { cache: 'no-store' });
   const message = [404, 409].includes(response.status)
     ? 'The default branch is unavailable. Initialize the repository with a commit before syncing.'
     : 'GitHub could not read the default branch.';
@@ -57,6 +58,13 @@ async function readHead(api, ref, branch) {
     throw new GitCommitError('GitHub returned an unexpected default branch.');
   }
   return objectSha(result.object.sha);
+}
+
+async function isBranchConflict(response) {
+  if (response.status === 409) return true;
+  // A 422 can also be a policy or validation failure. Never display GitHub's raw response.
+  const body = await response.json().catch(() => null);
+  return typeof body?.message === 'string' && /\b(?:not a |non[- ])fast[- ]forward\b/i.test(body.message);
 }
 
 async function readTree(api, sha) {
@@ -288,14 +296,22 @@ export async function commitSubmission({ request, repository, submission }) {
     });
     if (update.ok) return { ...result, outcome: sourceEntry ? 'updated' : 'created' };
 
-    const rejection = 'GitHub rejected the commit. Check whether the default branch allows direct writes.';
+    const rejection = `GitHub rejected the branch update (HTTP ${update.status}). Check repository permissions and branch rules.`;
     if (![409, 422].includes(update.status)) throw new GitCommitError(rejection, { response: update });
     const currentHead = await readHead(api, ref, branch);
-    if (currentHead === head) throw new GitCommitError(rejection, { response: update });
+    if (currentHead === head) {
+      // A competing update may not be visible yet. Let the queue retry after a delay.
+      if (await isBranchConflict(update)) {
+        throw new GitCommitError(`GitHub reported a branch conflict (HTTP ${update.status}).`, {
+          response: update, branchConflict: true,
+        });
+      }
+      throw new GitCommitError(rejection, { response: update });
+    }
     head = currentHead;
   }
 
-  throw new GitCommitError('The default branch moved repeatedly. SolveToGit will retry the sync.', {
-    status: 409, retry: true,
+  throw new GitCommitError('The default branch changed repeatedly during sync.', {
+    status: 409, branchConflict: true,
   });
 }
